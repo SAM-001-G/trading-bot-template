@@ -48,6 +48,13 @@ const AppRoot = () => {
 
         const initializeApi = async () => {
             if (!api_base_initialized.current) {
+                // ApiBootstrap may already have opened the shared socket for this session.
+                if (api_base.api?.connection?.readyState === 1) {
+                    api_base_initialized.current = true;
+                    setIsApiInitialized(true);
+                    clearTimeout(timeoutId);
+                    return;
+                }
                 try {
                     await api_base.init();
                     api_base_initialized.current = true;

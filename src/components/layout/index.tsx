@@ -6,8 +6,8 @@ import { api_base } from '@/external/bot-skeleton';
 import { useStore } from '@/hooks/useStore';
 import { useDevice } from '@deriv-com/ui';
 import { crypto_currencies_display_order, fiat_currencies_display_order } from '../shared';
+import SiteHeader from '@/site/SiteHeader';
 import Footer from './footer';
-import AppHeader from './header';
 import Body from './main-body';
 import './layout.scss';
 
@@ -148,7 +148,7 @@ const Layout = observer(() => {
                 'quick-strategy-active': is_quick_strategy_active && !isDesktop,
             })}
         >
-            {!isCallbackPage && <AppHeader isAuthenticating={isAuthenticating || !isInitialAuthCheckComplete} />}
+            <SiteHeader />
             <Body>
                 <Outlet />
             </Body>

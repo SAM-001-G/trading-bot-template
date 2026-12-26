@@ -26,12 +26,10 @@ export const WS_SERVERS = {
 // Helper Functions
 // =============================================================================
 
-// Helper to check if we're on production domains
-export const isProduction = () => {
-    const hostname = window.location.hostname;
-    const productionDomains = Object.values(PRODUCTION_DOMAINS) as string[];
-    return productionDomains.includes(hostname);
-};
+// Helper to check if we're on production domains.
+// The configured Deriv app id is a production app, so every non-staging host
+// (custom domain, Vercel preview URL, v0 preview) talks to Deriv's production API.
+export const isProduction = () => !window.location.hostname.startsWith('staging');
 
 export const isLocal = () => /localhost(:\d+)?$/i.test(window.location.hostname);
 
@@ -225,7 +223,7 @@ export const generateOAuthURL = async (prompt?: string) => {
         // Use brand config for login URLs
         const environment = isProduction() ? 'production' : 'staging';
         const hostname = brandConfig?.platform.auth2_url?.[environment];
-        const clientId = process.env.CLIENT_ID;
+        const clientId = process.env.CLIENT_ID || brandConfig.app_id;
 
         if (hostname && clientId) {
             // Generate CSRF token for security

@@ -1,6 +1,6 @@
 import crc32 from 'crc-32/crc32';
-import { action, makeObservable, observable, reaction } from 'mobx';
-import { cloneObject, isProduction } from '@/components/shared';
+import { action, makeObservable, observable } from 'mobx';
+import { cloneObject } from '@/components/shared';
 import { convertStrategyToIsDbot, DBot } from '@/external/bot-skeleton';
 import { TStores } from '@deriv/stores/types';
 import RootStore from './root-store';
@@ -28,20 +28,7 @@ export default class DataCollectionStore {
         });
         this.root_store = root_store;
         this.core = core;
-        if (isProduction() || /(.*?)\.binary.sx$/.test(window.location.hostname)) {
-            this.root_store = root_store;
-
-            reaction(
-                () => this.root_store.run_panel.is_running,
-                () => (this.root_store.run_panel.is_running ? this.trackRun() : undefined)
-            );
-            reaction(
-                () => this.root_store.transactions.transactions,
-                transactions => {
-                    if (this.run_id) this.trackTransaction(transactions);
-                }
-            );
-        }
+        // Deriv BI reporting (strategy + transaction upload) is not used by this white-label brand.
     }
 
     // Constants
