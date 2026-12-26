@@ -153,11 +153,16 @@ export default class SaveModalStore implements ISaveModalStore {
         if (is_local) {
             save(bot_name, save_as_collection, xml);
         } else {
-            await saveFile({
-                name: bot_name,
-                content: window.Blockly?.Xml?.domToPrettyText(xml),
-                mimeType: 'application/xml',
-            });
+            try {
+                await saveFile({
+                    name: bot_name,
+                    content: window.Blockly?.Xml?.domToPrettyText(xml),
+                    mimeType: 'application/xml',
+                });
+            } catch {
+                // saveFile already notified the user and reset the button status
+                return;
+            }
             this.setButtonStatus(button_status.COMPLETED);
         }
 

@@ -18,7 +18,8 @@ export default defineConfig({
             exclude: /node_modules/,
         }),
         pluginReact(),
-        pluginBasicSsl(),
+        // HTTPS is opt-in: preview proxies (v0, cloud IDEs) expect plain HTTP on the dev port.
+        ...(process.env.HTTPS_DEV === 'true' ? [pluginBasicSsl()] : []),
     ],
     source: {
         entry: {

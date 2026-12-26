@@ -177,7 +177,8 @@ export default class ClientStore {
     }
 
     get should_hide_header() {
-        return false;
+        // The JX top bar (src/site/SiteHeader.tsx) replaces the template header.
+        return true;
     }
 
     get account_open_date() {

@@ -15,6 +15,9 @@ import {
 import { setTourSettings, tour_list } from '../utils';
 import './tour-start-dialog.scss';
 
+// JX: keep guided tours available from the Tutorials tab, but never auto-prompt on first visit.
+const AUTO_TOUR_PROMPTS: boolean = false;
+
 const TourStartDialog = observer(() => {
     const { dashboard } = useStore();
     const { active_tab, is_tour_dialog_visible, setTourDialogVisibility, setActiveTour, setShowMobileTourDialog } =
@@ -84,7 +87,7 @@ const TourStartDialog = observer(() => {
     return (
         <div>
             <Dialog
-                is_visible={is_tour_open}
+                is_visible={AUTO_TOUR_PROMPTS && is_tour_open}
                 cancel_button_text={localize('Skip')}
                 onCancel={() => toggleTour()}
                 confirm_button_text={localize('Start')}
