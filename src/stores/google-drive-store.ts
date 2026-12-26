@@ -30,6 +30,7 @@ export default class GoogleDriveStore {
     api_key: string | undefined;
     scope: string | undefined;
     discovery_docs = '';
+    is_configured = false;
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     client: any;
     access_token: string;
@@ -62,14 +63,27 @@ export default class GoogleDriveStore {
         this.setKey();
         this.client = null;
         this.access_token = localStorage.getItem('google_access_token') ?? '';
+        this.is_authorised = this.is_configured && !!localStorage.getItem('google_access_token');
+
+        // Google Drive is optional: without GD_CLIENT_ID / GD_API_KEY the Google scripts must not be loaded,
+        // because initTokenClient throws on a missing client_id.
+        if (!this.is_configured) {
+            ErrorLogger.warn('GoogleDrive', 'Google Drive credentials are not configured; Drive save/load disabled');
+            return;
+        }
+
         setTimeout(() => {
-            importExternal('https://accounts.google.com/gsi/client').then(() => this.initialiseClient());
-            importExternal('https://apis.google.com/js/api.js').then(() => this.initialise());
+            importExternal('https://accounts.google.com/gsi/client')
+                .then(() => this.initialiseClient())
+                .catch(error => ErrorLogger.warn('GoogleDrive', `Failed to load Google identity client: ${error}`));
+            importExternal('https://apis.google.com/js/api.js')
+                .then(() => this.initialise())
+                .catch(error => ErrorLogger.warn('GoogleDrive', `Failed to load Google API client: ${error}`));
         }, 3000);
     }
 
     is_google_drive_token_valid = true;
-    is_authorised = !!localStorage.getItem('google_access_token');
+    is_authorised = false;
 
     setGoogleDriveTokenValid = (is_google_drive_token_valid: boolean) => {
         this.is_google_drive_token_valid = is_google_drive_token_valid;
@@ -82,9 +96,11 @@ export default class GoogleDriveStore {
         this.api_key = process.env.GD_API_KEY;
         this.scope = SCOPE;
         this.discovery_docs = DISCOVERY_DOCS;
+        this.is_configured = Boolean(this.client_id && this.api_key);
     };
 
     initialise = () => {
+        if (!this.is_configured) return;
         gapi.load('client:picker', () => gapi.client.load(this.discovery_docs));
     };
 
@@ -95,24 +111,34 @@ export default class GoogleDriveStore {
     };
 
     initialiseClient = () => {
-        this.client = google.accounts.oauth2.initTokenClient({
-            client_id: this.client_id,
-            scope: this.scope,
-            callback: (response: {
-                expires_in?: number;
-                access_token?: string;
-                error?: { error: string; error_description?: string };
-            }) => {
-                if (response?.access_token && !response?.error && response?.expires_in) {
-                    this.access_token = response.access_token;
-                    this.setIsAuthorized(true);
-                    localStorage.setItem('google_access_token', response.access_token);
-                    this.setGoogleDriveTokenExpiry(response.expires_in);
-                    this.setGoogleDriveTokenValid(true);
-                }
-            },
-        });
+        if (!this.is_configured || !this.scope) return;
+        try {
+            this.client = google.accounts.oauth2.initTokenClient({
+                client_id: this.client_id,
+                scope: this.scope,
+                callback: (response: {
+                    expires_in?: number;
+                    access_token?: string;
+                    error?: { error: string; error_description?: string };
+                }) => {
+                    if (response?.access_token && !response?.error && response?.expires_in) {
+                        this.access_token = response.access_token;
+                        this.setIsAuthorized(true);
+                        localStorage.setItem('google_access_token', response.access_token);
+                        this.setGoogleDriveTokenExpiry(response.expires_in);
+                        this.setGoogleDriveTokenValid(true);
+                    }
+                },
+            });
+        } catch (error) {
+            ErrorLogger.warn('GoogleDrive', `Failed to initialise Google token client: ${error}`);
+        }
     };
+
+    private notifyNotConfigured() {
+        ErrorLogger.warn('GoogleDrive', 'Google Drive credentials are not configured');
+        botNotification(localize('Google Drive is not set up for this app.'), undefined, { closeButton: true });
+    }
 
     setIsAuthorized(is_authorized: boolean) {
         this.is_authorised = is_authorized;
@@ -153,6 +179,18 @@ export default class GoogleDriveStore {
     };
 
     async signIn() {
+        if (!this.is_configured) {
+            this.notifyNotConfigured();
+            return;
+        }
+        if (!this.client) {
+            botNotification(
+                localize('Google Drive is still loading. Please try again in a moment.'),
+                undefined,
+                { closeButton: true }
+            );
+            return;
+        }
         if (!this.is_authorised) {
             await this.client.requestAccessToken();
         }
@@ -183,6 +221,11 @@ export default class GoogleDriveStore {
     }
 
     async saveFile(options: TFileOptions) {
+        if (!this.is_configured) {
+            this.notifyNotConfigured();
+            this.root_store.save_modal.setButtonStatus(button_status.NORMAL);
+            throw new Error('Google Drive is not configured');
+        }
         try {
             await this.signIn();
             if (this.access_token) gapi.client.setToken({ access_token: this.access_token });
@@ -198,11 +241,16 @@ export default class GoogleDriveStore {
                     closeButton: true,
                 });
             }
+            this.root_store.save_modal.setButtonStatus(button_status.NORMAL);
             throw err; // Re-throw so caller knows it failed
         }
     }
 
     async loadFile() {
+        if (!this.is_configured) {
+            this.notifyNotConfigured();
+            return;
+        }
         if (!this.is_google_drive_token_valid) return;
         await this.signIn();
 
@@ -309,6 +357,10 @@ export default class GoogleDriveStore {
     }
 
     onDriveConnect = async () => {
+        if (!this.is_configured) {
+            this.notifyNotConfigured();
+            return;
+        }
         // Prevent crash if user clicks before client initializes (3 second delay)
         if (!this.client) {
             ErrorLogger.warn('GoogleDrive', 'Client not initialized yet');
