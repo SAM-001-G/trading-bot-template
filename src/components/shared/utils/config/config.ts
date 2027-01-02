@@ -6,6 +6,12 @@ import brandConfig from '../../../../../brand.config.json';
 // Constants - Domain & Server Configuration (from brand.config.json)
 // =============================================================================
 
+export type DerivEnvironment = 'production' | 'staging';
+
+// Explicit default environment for local development when APP_ENV is not set.
+// Local dev defaults to staging so local testing does not target production unless APP_ENV=production.
+export const LOCAL_DEV_DEFAULT_ENVIRONMENT: DerivEnvironment = 'staging';
+
 // Production app domains
 export const PRODUCTION_DOMAINS = {
     COM: brandConfig.platform.hostname.production.com,
@@ -26,26 +32,82 @@ export const WS_SERVERS = {
 // Helper Functions
 // =============================================================================
 
-// Helper to check if we're on production domains
-export const isProduction = () => {
-    const hostname = window.location.hostname;
-    const productionDomains = Object.values(PRODUCTION_DOMAINS) as string[];
-    return productionDomains.includes(hostname);
+export const locationAccessor = {
+    get: (): Pick<Location, 'hostname' | 'host' | 'protocol'> =>
+        typeof window !== 'undefined' ? window.location : { hostname: '', host: '', protocol: 'https:' },
 };
 
-export const isLocal = () => /localhost(:\d+)?$/i.test(window.location.hostname);
+export const isLocal = (hostname = locationAccessor.get().hostname || '') =>
+    /^(localhost|127\.0\.0\.1|\[::1\]|::1)(:\d+)?$/i.test(hostname.trim());
 
-const getDefaultServerURL = () => {
-    const isProductionEnv = isProduction();
-
-    try {
-        return isProductionEnv ? WS_SERVERS.PRODUCTION : WS_SERVERS.STAGING;
-    } catch (error) {
-        console.error('Error in getDefaultServerURL:', error);
+/**
+ * Resolves the Deriv environment ('production' | 'staging').
+ *
+ * Precedence:
+ * 1. Explicit `process.env.APP_ENV` ('production' or 'staging'). Any other non-empty value throws.
+ * 2. Recognized production hostnames from `brand.config.json`.
+ * 3. Recognized staging hostnames from `brand.config.json`.
+ * 4. Local development hostnames (`localhost`, `127.0.0.1`, `::1`): defaults to `LOCAL_DEV_DEFAULT_ENVIRONMENT` ('staging').
+ * 5. Unrecognized public hostnames: throws a clear diagnostic error instead of silently selecting staging.
+ */
+export const resolveDerivEnvironment = (): DerivEnvironment => {
+    const rawAppEnv = process.env.APP_ENV;
+    if (typeof rawAppEnv === 'string' && rawAppEnv.trim() !== '') {
+        const normalizedAppEnv = rawAppEnv.trim().toLowerCase();
+        if (normalizedAppEnv === 'production' || normalizedAppEnv === 'staging') {
+            return normalizedAppEnv;
+        }
+        throw new Error(`[DerivConfig] Invalid APP_ENV value "${rawAppEnv}". Expected "production" or "staging".`);
     }
 
-    // Production defaults to demov2, staging/preview defaults to qa194 (demo)
-    return isProductionEnv ? WS_SERVERS.PRODUCTION : WS_SERVERS.STAGING;
+    const hostname = (locationAccessor.get().hostname || '').trim().toLowerCase();
+
+    const productionDomains = Object.values(PRODUCTION_DOMAINS)
+        .filter((domain): domain is string => typeof domain === 'string' && domain.trim() !== '')
+        .map(domain => domain.trim().toLowerCase());
+    if (hostname && productionDomains.includes(hostname)) {
+        return 'production';
+    }
+
+    const stagingDomains = Object.values(STAGING_DOMAINS)
+        .filter((domain): domain is string => typeof domain === 'string' && domain.trim() !== '')
+        .map(domain => domain.trim().toLowerCase());
+    if (hostname && stagingDomains.includes(hostname)) {
+        return 'staging';
+    }
+
+    if (hostname && isLocal(hostname)) {
+        return LOCAL_DEV_DEFAULT_ENVIRONMENT;
+    }
+
+    throw new Error(
+        `[DerivConfig] Unable to resolve Deriv environment for unrecognized hostname "${
+            hostname || '(empty)'
+        }" because APP_ENV is not set. Set APP_ENV=production or APP_ENV=staging, or configure platform.hostname in brand.config.json.`
+    );
+};
+
+export const getAuth2BaseURL = (): string => brandConfig.platform.auth2_url[resolveDerivEnvironment()];
+
+export const getDerivWSBaseURL = (): string => brandConfig.platform.derivws.url[resolveDerivEnvironment()];
+
+export const getOAuthRedirectURI = (): string => {
+    const { protocol, host } = locationAccessor.get();
+    return `${protocol}//${host}`;
+};
+
+// Helper to check if we're in production environment (returns false if environment is unresolved)
+export const isProduction = (): boolean => {
+    try {
+        return resolveDerivEnvironment() === 'production';
+    } catch {
+        return false;
+    }
+};
+
+export const getDefaultServerURL = (): string => {
+    const environment = resolveDerivEnvironment();
+    return environment === 'production' ? WS_SERVERS.PRODUCTION : WS_SERVERS.STAGING;
 };
 
 /**
@@ -60,11 +122,12 @@ const getDefaultServerURL = () => {
  * @returns Promise with WebSocket URL or fallback to default server
  */
 export const getSocketURL = async (): Promise<string> => {
+    const defaultServerUrl = getDefaultServerURL();
     try {
         // Check if user is authenticated
         const authInfo = OAuthTokenExchangeService.getAuthInfo();
         if (!authInfo || !authInfo.access_token) {
-            return getDefaultServerURL();
+            return defaultServerUrl;
         }
 
         // Use the DerivWSAccountsService to get authenticated WebSocket URL
@@ -72,7 +135,7 @@ export const getSocketURL = async (): Promise<string> => {
         return wsUrl;
     } catch (error) {
         console.error('[DerivWS] Error in getSocketURL:', error);
-        return getDefaultServerURL();
+        return defaultServerUrl;
     }
 };
 
@@ -222,12 +285,11 @@ export const clearCSRFToken = (): void => {
 
 export const generateOAuthURL = async (prompt?: string) => {
     try {
-        // Use brand config for login URLs
-        const environment = isProduction() ? 'production' : 'staging';
-        const hostname = brandConfig?.platform.auth2_url?.[environment];
+        // Resolve OAuth2 base URL via centralized environment resolver
+        const baseAuthUrl = getAuth2BaseURL();
         const clientId = process.env.CLIENT_ID;
 
-        if (hostname && clientId) {
+        if (baseAuthUrl && clientId) {
             // Generate CSRF token for security
             const csrfToken = generateCSRFToken();
 
@@ -242,16 +304,14 @@ export const generateOAuthURL = async (prompt?: string) => {
             storeCodeVerifier(codeVerifier);
 
             // Build redirect URL
-            const protocol = window.location.protocol;
-            const host = window.location.host;
-            const redirectUrl = `${protocol}//${host}`;
+            const redirectUrl = getOAuthRedirectURI();
             const scopes = 'trade';
 
             // Build OAuth URL with PKCE parameters
             // - state: CSRF token for security
             // - code_challenge: SHA-256 hash of code_verifier
             // - code_challenge_method: S256 (SHA-256)
-            let oauthUrl = `${hostname}auth?scope=${scopes}&response_type=code&client_id=${clientId}&redirect_uri=${encodeURIComponent(redirectUrl)}&state=${csrfToken}&code_challenge=${codeChallenge}&code_challenge_method=S256`;
+            let oauthUrl = `${baseAuthUrl}auth?scope=${scopes}&response_type=code&client_id=${clientId}&redirect_uri=${encodeURIComponent(redirectUrl)}&state=${csrfToken}&code_challenge=${codeChallenge}&code_challenge_method=S256`;
 
             // Optional: prompt parameter (e.g. 'registration' for signup flow)
             if (prompt) {

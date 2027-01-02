@@ -1,6 +1,5 @@
-import { clearCodeVerifier, getCodeVerifier, isProduction } from '@/components/shared';
+import { clearCodeVerifier, getAuth2BaseURL, getCodeVerifier, getOAuthRedirectURI } from '@/components/shared';
 import { ErrorLogger } from '@/utils/error-logger';
-import brandConfig from '../../brand.config.json';
 
 /**
  * Response from OAuth2 token exchange endpoint
@@ -36,8 +35,7 @@ export class OAuthTokenExchangeService {
      * @returns OAuth2 base URL (staging or production)
      */
     private static getOAuth2BaseURL(): string {
-        const environment = isProduction() ? 'production' : 'staging';
-        return brandConfig.platform.auth2_url[environment];
+        return getAuth2BaseURL();
     }
 
     /**
@@ -142,9 +140,7 @@ export class OAuthTokenExchangeService {
                 };
             }
 
-            const protocol = window.location.protocol;
-            const host = window.location.host;
-            const redirectUrl = `${protocol}//${host}`;
+            const redirectUrl = getOAuthRedirectURI();
 
             const requestBody = new URLSearchParams({
                 grant_type: 'authorization_code',
